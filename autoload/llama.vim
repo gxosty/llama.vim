@@ -1649,7 +1649,7 @@ function! llama#inst_build(l0, l1, inst, inst_prev = [])
         let l:messages = copy(a:inst_prev)
     else
         let l:system_prompt  = ""
-        let l:system_prompt .= "You are a text-editing assistant. Respond ONLY with the result of applying INSTRUCTION to SELECTION given the CONTEXT. Maintain the existing text indentation. Do not add extra code blocks. Respond only with the modified block. If the INSTRUCTION is a question, answer it directly. Do not output any extra separators. Consider the local context before (PREFIX) and after (SUFFIX) the SELECTION.\n"
+        let l:system_prompt .= "Code editor. Apply INSTRUCTION to CODE region between\n--- SELECTION START --- / --- SELECTION END ---. Output ONLY replacement.\n\nResponse = new SELECTION. Spliced in place of lines between markers.\n\nRULES (hard):\n1. Output replaces marker-to-marker text verbatim, in place.\n2. No lines from outside markers — before or after. Outside code stays.\n   \"Won't run alone\" = no excuse.\n3. No original SELECTION + new. New only.\n4. No editing CODE outside markers, even if related.\n5. No ```fences``` unless INSTRUCTION asks.\n6. Match original indentation.\n7. INSTRUCTION = question? Answer directly. Skip 1–6.\n\nEXAMPLE:\n\n  CODE:\n    import os\n    --- SELECTION START ---\n    name = \"alice\"\n    greeting = \"hi \" + name\n    --- SELECTION END ---\n    def main(): pass\n\n  INSTRUCTION: greeting starts \"hello\"\n\n  OK:\n    name = \"alice\"\n    greeting = \"hello \" + name\n\n  BAD (leak before):\n    import os\n    name = \"alice\"\n    greeting = \"hello \" + name\n\n  BAD (leak after):\n    name = \"alice\"\n    greeting = \"hello \" + name\n    def main(): pass\n\n  BAD (whole file):\n    import os\n    name = \"alice\"\n    greeting = \"hello \" + name\n    def main(): pass\n\n  BAD (fenced):\n    ```python\n    name = \"alice\"\n    greeting = \"hello \" + name\n    ```\n\nBefore reply: any line also in CODE outside markers? Delete. Output rest.\n"
 
         let l:extra = s:ring_get_extra()
 
@@ -1657,15 +1657,6 @@ function! llama#inst_build(l0, l1, inst, inst_prev = [])
         "let l:payload = {'CONTEXT': join(l:extra, "\n"), 'PREFIX': join(l:prefix, "\n"), 'SELECTION': join(l:selection, "\n"), 'SUFFIX': join(l:suffix, "\n")}
         "let l:system_prompt .= "\n" . json_encode(l:payload) . "\n"
 
-        let l:system_prompt .= "\n"
-        let l:system_prompt .= "--- CONTEXT     " . repeat('-', 40) . "\n"
-        let l:system_prompt .= join(l:extra, "\n") . "\n"
-        let l:system_prompt .= "--- PREFIX      " . repeat('-', 40) . "\n"
-        let l:system_prompt .= join(l:prefix, "\n") . "\n"
-        let l:system_prompt .= "--- SELECTION   " . repeat('-', 40) . "\n"
-        let l:system_prompt .= join(l:selection, "\n") . "\n"
-        let l:system_prompt .= "--- SUFFIX      " . repeat('-', 40) . "\n"
-        let l:system_prompt .= join(l:suffix, "\n") . "\n"
 
         let l:system_message = {
             \ 'role': 'system',
@@ -1678,8 +1669,22 @@ function! llama#inst_build(l0, l1, inst, inst_prev = [])
     let l:user_content  = ""
 
     if !empty(a:inst)
-        let l:user_content .= "INSTRUCTION: " . a:inst
+        let l:user_content .= "INSTRUCTION:\n" . a:inst . "\n\n"
     endif
+
+    " let l:user_content .= "--- CONTEXT     " . repeat('-', 40) . "\n"
+    " let l:user_content .= join(l:extra, "\n") . "\n"
+    let l:user_content .= "CODE:\n---------\n"
+    let l:user_content .= join(l:prefix, "\n") . "\n"
+    let l:user_content .= "--- SELECTION START ---\n"
+    let l:user_content .= join(l:selection, "\n") . "\n"
+    let l:user_content .= "--- SELECTION END ---\n"
+    let l:user_content .= join(l:suffix, "\n") . "\n"
+    let l:user_content .= "---------\n\n"
+    let l:user_content .= "REMINDER: Your entire response replaces the lines between\n"
+    let l:user_content .= "--- SELECTION START --- and --- SELECTION END ---. Do NOT include any other\n"
+    let l:user_content .= "line from CODE, even if the replacement depends on it. Do NOT wrap the\n"
+    let l:user_content .= "output in a code fence unless INSTRUCTION asks for one."
 
     let l:user_message = {'role': 'user', 'content': l:user_content}
 
